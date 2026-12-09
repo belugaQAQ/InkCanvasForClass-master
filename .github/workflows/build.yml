@@ -1,4 +1,4 @@
-name: Build
+name: Build with VSTO
 
 on:
   push:
@@ -20,7 +20,6 @@ jobs:
         with:
           dotnet-version: '6.0.x'
 
-      # .NET Framework 4.7.2 Developer Pack（保持你已验证可用的短链接方案）
       - name: Install .NET Framework 4.7.2 Developer Pack
         shell: powershell
         run: |
@@ -29,8 +28,14 @@ jobs:
           Invoke-WebRequest -Uri $url -OutFile $out -MaximumRedirection 10
           Start-Process -FilePath $out -ArgumentList "/quiet /norestart" -Wait
 
-      # 关键修改：主解决方案改用 Visual Studio MSBuild，不再使用 dotnet build
-      - name: Build solution with VS MSBuild
+      # 第一步：构建主解决方案（不包含 VSTO 项目）
+      # 使用 dotnet build 即可，主解决方案中的 net6.0 项目无需 VS MSBuild
+      - name: Build main solution
+        run: dotnet build "Ink Canvas.sln" -c Debug -p:Platform=x64
+
+      # 第二步：单独构建 VSTO 插件
+      # 关键：使用 VS 完整版 MSBuild，并传递属性禁用 ClickOnce 签名验证
+      - name: Build VSTO add-in (bypass VS 2026 ClickOnce bug)
         shell: powershell
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -39,20 +44,20 @@ jobs:
             -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
 
           if (-not $msbuild) {
-            Write-Error "MSBuild not found"
+            Write-Error "MSBuild not found via vswhere"
             exit 1
           }
 
           Write-Host "Using MSBuild: $msbuild"
-          & $msbuild "Ink Canvas.sln" `
-            -restore `
+          & $msbuild "InkCanvas.PowerPointAddIn\InkCanvas.PowerPointAddIn.csproj" `
             -p:Configuration=Debug `
-            -p:Platform=x64 `
+            -p:SignManifests=false `
+            -p:EnableClickOnceSecuritySettings=false `
             -v:minimal
 
       - name: Upload VSTO artifact
         uses: actions/upload-artifact@v4
         with:
           name: ppt-agent
-          path: InkCanvasForClass.PowerPoint.VstoPlugin/bin/Debug/
+          path: InkCanvas.PowerPointAddIn/bin/Debug/
           if-no-files-found: warn
