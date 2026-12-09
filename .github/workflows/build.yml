@@ -9,35 +9,45 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2025-vs2026
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup .NET 6 SDK
+      - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '6.0.x'
 
-      # 安装 .NET Framework 4.7.2 目标包，解决 VSTO 项目的 MSB3644 错误
       - name: Install .NET Framework 4.7.2 Developer Pack
-        run: choco install dotnetfx-4.7.2-devpack -y --no-progress
         shell: powershell
+        run: |
+          $url = "https://download.microsoft.com/download/6/F/5/6F5FF66C-6775-42B0-86C4-47D41F2DA187/NDP472-DevPack-ENU.exe"
+          $out = "$env:TEMP\NDP472-DevPack-ENU.exe"
+          Invoke-WebRequest -Uri $url -OutFile $out
+          Start-Process -FilePath $out -ArgumentList "/quiet /norestart" -Wait
 
-      # 将 Visual Studio 2022 的 MSBuild 添加到 PATH，用于编译 VSTO 项目
-      - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
-
-      # 第一步：构建主解决方案（不含 VSTO 项目）
       - name: Build main solution
         run: dotnet build "Ink Canvas.sln" -c Debug -p:Platform=x64
 
-      # 第二步：单独构建 VSTO 项目（InkCanvas.PowerPointAddIn）
-      # 它不在 Ink Canvas.sln 内，必须用完整版 MSBuild 编译
       - name: Build VSTO add-in
-        run: msbuild "InkCanvas.PowerPointAddIn\InkCanvas.PowerPointAddIn.csproj" -p:Configuration=Debug -p:Platform=AnyCPU
+        shell: powershell
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products * `
+            -requires Microsoft.Component.MSBuild `
+            -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+          
+          if (-not $msbuild) {
+            Write-Error "MSBuild not found"
+            exit 1
+          }
+          
+          Write-Host "Using MSBuild: $msbuild"
+          & $msbuild "InkCanvas.PowerPointAddIn\InkCanvas.PowerPointAddIn.csproj" `
+            -p:Configuration=Debug -p:Platform=AnyCPU
 
-      # 可选：上传 VSTO 产物，方便后续打包或调试
       - name: Upload VSTO artifact
         uses: actions/upload-artifact@v4
         with:
