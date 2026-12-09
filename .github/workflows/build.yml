@@ -20,17 +20,24 @@ jobs:
         with:
           dotnet-version: '6.0.x'
 
+      # 安装 .NET Framework 4.7.2 Developer Pack
+      # 优先使用短链接（fwlink），它在长链接变更时会自动重定向
       - name: Install .NET Framework 4.7.2 Developer Pack
         shell: powershell
         run: |
-          $url = "https://download.microsoft.com/download/6/F/5/6F5FF66C-6775-42B0-86C4-47D41F2DA187/NDP472-DevPack-ENU.exe"
+          $url = "https://go.microsoft.com/fwlink/?LinkId=874338"
           $out = "$env:TEMP\NDP472-DevPack-ENU.exe"
-          Invoke-WebRequest -Uri $url -OutFile $out
+          Write-Host "Downloading .NET Framework 4.7.2 Developer Pack..."
+          Invoke-WebRequest -Uri $url -OutFile $out -MaximumRedirection 10
+          Write-Host "Installing silently..."
           Start-Process -FilePath $out -ArgumentList "/quiet /norestart" -Wait
 
+      # 第一步：构建主解决方案（不含 VSTO 项目）
       - name: Build main solution
         run: dotnet build "Ink Canvas.sln" -c Debug -p:Platform=x64
 
+      # 第二步：单独构建 VSTO 项目
+      # 它不在 Ink Canvas.sln 内，且 dotnet CLI 无法处理 VSTO 的 COM 引用
       - name: Build VSTO add-in
         shell: powershell
         run: |
@@ -38,12 +45,12 @@ jobs:
           $msbuild = & $vswhere -latest -products * `
             -requires Microsoft.Component.MSBuild `
             -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
-          
+
           if (-not $msbuild) {
-            Write-Error "MSBuild not found"
+            Write-Error "MSBuild not found via vswhere"
             exit 1
           }
-          
+
           Write-Host "Using MSBuild: $msbuild"
           & $msbuild "InkCanvas.PowerPointAddIn\InkCanvas.PowerPointAddIn.csproj" `
             -p:Configuration=Debug -p:Platform=AnyCPU
