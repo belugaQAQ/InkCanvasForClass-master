@@ -20,25 +20,17 @@ jobs:
         with:
           dotnet-version: '6.0.x'
 
-      # 安装 .NET Framework 4.7.2 Developer Pack
-      # 优先使用短链接（fwlink），它在长链接变更时会自动重定向
+      # .NET Framework 4.7.2 Developer Pack（保持你已验证可用的短链接方案）
       - name: Install .NET Framework 4.7.2 Developer Pack
         shell: powershell
         run: |
           $url = "https://go.microsoft.com/fwlink/?LinkId=874338"
           $out = "$env:TEMP\NDP472-DevPack-ENU.exe"
-          Write-Host "Downloading .NET Framework 4.7.2 Developer Pack..."
           Invoke-WebRequest -Uri $url -OutFile $out -MaximumRedirection 10
-          Write-Host "Installing silently..."
           Start-Process -FilePath $out -ArgumentList "/quiet /norestart" -Wait
 
-      # 第一步：构建主解决方案（不含 VSTO 项目）
-      - name: Build main solution
-        run: dotnet build "Ink Canvas.sln" -c Debug -p:Platform=x64
-
-      # 第二步：单独构建 VSTO 项目
-      # 它不在 Ink Canvas.sln 内，且 dotnet CLI 无法处理 VSTO 的 COM 引用
-      - name: Build VSTO add-in
+      # 关键修改：主解决方案改用 Visual Studio MSBuild，不再使用 dotnet build
+      - name: Build solution with VS MSBuild
         shell: powershell
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -47,17 +39,20 @@ jobs:
             -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
 
           if (-not $msbuild) {
-            Write-Error "MSBuild not found via vswhere"
+            Write-Error "MSBuild not found"
             exit 1
           }
 
           Write-Host "Using MSBuild: $msbuild"
-          & $msbuild "InkCanvas.PowerPointAddIn\InkCanvas.PowerPointAddIn.csproj" `
-            -p:Configuration=Debug -p:Platform=AnyCPU
+          & $msbuild "Ink Canvas.sln" `
+            -restore `
+            -p:Configuration=Debug `
+            -p:Platform=x64 `
+            -v:minimal
 
       - name: Upload VSTO artifact
         uses: actions/upload-artifact@v4
         with:
           name: ppt-agent
-          path: InkCanvas.PowerPointAddIn/bin/Debug/
+          path: InkCanvasForClass.PowerPoint.VstoPlugin/bin/Debug/
           if-no-files-found: warn
