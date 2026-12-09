@@ -1,0 +1,46 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 6 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+
+      # 安装 .NET Framework 4.7.2 目标包，解决 VSTO 项目的 MSB3644 错误
+      - name: Install .NET Framework 4.7.2 Developer Pack
+        run: choco install dotnetfx-4.7.2-devpack -y --no-progress
+        shell: powershell
+
+      # 将 Visual Studio 2022 的 MSBuild 添加到 PATH，用于编译 VSTO 项目
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      # 第一步：构建主解决方案（不含 VSTO 项目）
+      - name: Build main solution
+        run: dotnet build "Ink Canvas.sln" -c Debug -p:Platform=x64
+
+      # 第二步：单独构建 VSTO 项目（InkCanvas.PowerPointAddIn）
+      # 它不在 Ink Canvas.sln 内，必须用完整版 MSBuild 编译
+      - name: Build VSTO add-in
+        run: msbuild "InkCanvas.PowerPointAddIn\InkCanvas.PowerPointAddIn.csproj" -p:Configuration=Debug -p:Platform=AnyCPU
+
+      # 可选：上传 VSTO 产物，方便后续打包或调试
+      - name: Upload VSTO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ppt-agent
+          path: InkCanvas.PowerPointAddIn/bin/Debug/
+          if-no-files-found: warn
