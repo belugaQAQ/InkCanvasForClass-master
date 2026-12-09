@@ -28,14 +28,9 @@ jobs:
           Invoke-WebRequest -Uri $url -OutFile $out -MaximumRedirection 10
           Start-Process -FilePath $out -ArgumentList "/quiet /norestart" -Wait
 
-      # 第一步：构建主解决方案（不包含 VSTO 项目）
-      # 使用 dotnet build 即可，主解决方案中的 net6.0 项目无需 VS MSBuild
-      - name: Build main solution
-        run: dotnet build "Ink Canvas.sln" -c Debug -p:Platform=x64
-
-      # 第二步：单独构建 VSTO 插件
-      # 关键：使用 VS 完整版 MSBuild，并传递属性禁用 ClickOnce 签名验证
-      - name: Build VSTO add-in (bypass VS 2026 ClickOnce bug)
+      # 第一步：用完整版 MSBuild 构建主解决方案
+      # 不再使用 dotnet build，彻底避开 MSB4803 / MSB4019
+      - name: Build main solution (VS MSBuild)
         shell: powershell
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -43,13 +38,27 @@ jobs:
             -requires Microsoft.Component.MSBuild `
             -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
 
-          if (-not $msbuild) {
-            Write-Error "MSBuild not found via vswhere"
-            exit 1
-          }
-
+          if (-not $msbuild) { Write-Error "MSBuild not found"; exit 1 }
           Write-Host "Using MSBuild: $msbuild"
-          & $msbuild "InkCanvas.PowerPointAddIn\InkCanvas.PowerPointAddIn.csproj" `
+
+          & $msbuild "Ink Canvas.sln" `
+            -restore `
+            -p:Configuration=Debug `
+            -p:Platform=x64 `
+            -p:SignManifests=false `
+            -p:EnableClickOnceSecuritySettings=false `
+            -v:minimal
+
+      # 第二步：单独构建 VSTO 插件（如果不在 .sln 内）
+      - name: Build VSTO add-in
+        shell: powershell
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products * `
+            -requires Microsoft.Component.MSBuild `
+            -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+
+          & $msbuild "InkCanvasForClass.PowerPoint.VstoPlugin\InkCanvasForClass.PowerPoint.VstoPlugin.csproj" `
             -p:Configuration=Debug `
             -p:SignManifests=false `
             -p:EnableClickOnceSecuritySettings=false `
@@ -59,5 +68,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ppt-agent
-          path: InkCanvas.PowerPointAddIn/bin/Debug/
+          path: InkCanvasForClass.PowerPoint.VstoPlugin/bin/Debug/
           if-no-files-found: warn
